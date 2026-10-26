@@ -9,6 +9,8 @@
 #include "MOVINStreamValidation.h"
 #endif
 #include "MOVINStreamStatus.h"
+#include "MOVINPointCloud.h"
+#include "MOVINPointCloudRole.h"
 #if MOVIN_STREAM_VALIDATION
 #include "MOVINValidationProtocol.h"
 #endif
@@ -37,6 +39,7 @@ FMOVINLiveLinkSource::FMOVINLiveLinkSource(int32 InPort)
 	, StreamValidation(MakeUnique<FMOVINStreamValidation>())
 #endif
 {
+	pointcloud = MakeUnique<FMOVINPointCloud>();
 	bPortRegistered = TryRegisterPort(Port);
 	if (!bPortRegistered)
 	{
@@ -343,6 +346,9 @@ void FMOVINLiveLinkSource::HandleSubjectRemoved(FLiveLinkSubjectKey RemovedSubje
 	bool bClearedCachedSubject = false;
 	{
 		FScopeLock Lock(&CriticalSection);
+		if (RemovedSubjectKey.SubjectName == FName(*FString::Printf(TEXT("MOVINPointCloud_%d"), Port))) {
+			pointcloud_ready = false;
+		}
 		bClearedCachedSubject |= SubjectBoneCounts.Remove(RemovedSubjectKey.SubjectName) > 0;
 		bClearedCachedSubject |= SubjectBoneNames.Remove(RemovedSubjectKey.SubjectName) > 0;
 		bClearedCachedSubject |= SubjectSkeletonRevisions.Remove(RemovedSubjectKey.SubjectName) > 0;
@@ -460,8 +466,61 @@ void FMOVINLiveLinkSource::ProcessReceivedData(const TArray<uint8>& RawData, con
         requested_sender = reply_to->ToString(true);
         reply_to->SetPort(reply_port);
         requested_at = now;
-        return;
     }
+	else {
+		static constexpr ANSICHAR address[] = "/MOVIN/PointCloud";
+		if (RawData.Num() >= sizeof(address) && FMemory::Memcmp(RawData.GetData(), address, sizeof(address)) == 0) {
+			receive_pointcloud(RawData, sender.ToString(true), now);
+		}
+		else {
+			receive_motion(RawData, sender);
+		}
+	}
+}
+
+void FMOVINLiveLinkSource::receive_pointcloud(const TArray<uint8>& bytes, const FString& sender, double now) {
+	const auto result = pointcloud->receive(bytes, sender, now);
+	if (result == FMOVINPointCloud::result::invalid) {
+		FScopeLock lock(&StatsCriticalSection);
+		errors = FMath::Min(errors, MAX_int32 - 1) + 1;
+		if (now - last_error_log >= 2) {
+			last_error_log = now;
+			UE_LOG(LogMOVINLiveLink, Warning, TEXT("Rejected invalid point cloud datagram (%d bytes); total errors: %d"), bytes.Num(), errors);
+		}
+	}
+	else if (result == FMOVINPointCloud::result::complete) {
+		// A port identifies the cloud independently of the selected motion subject.
+		const FLiveLinkSubjectKey key(SourceGuid, FName(*FString::Printf(TEXT("MOVINPointCloud_%d"), Port)));
+		bool publish_static;
+		{
+			FScopeLock lock(&CriticalSection);
+			// A restored subject preset has a role but no static data from this source yet.
+			publish_static = !pointcloud_ready;
+			pointcloud_ready = true;
+		}
+		if (publish_static || Client->GetSubjectRole_AnyThread(key) != UMOVINPointCloudRole::StaticClass()) {
+			FLiveLinkStaticDataStruct data(FLiveLinkBaseStaticData::StaticStruct());
+			Client->PushSubjectStaticData_AnyThread(key, UMOVINPointCloudRole::StaticClass(), MoveTemp(data));
+		}
+		FLiveLinkFrameDataStruct data(FMOVINPointCloudFrameData::StaticStruct());
+		auto& frame = *data.Cast<FMOVINPointCloudFrameData>();
+		frame.frame = pointcloud->frame;
+		frame.WorldTime = FLiveLinkWorldTime(now);
+		frame.points = pointcloud->points;
+		FQuat rotation;
+		{
+			FScopeLock lock(&CriticalSection);
+			rotation = rotation_offset;
+		}
+		for (auto& point : frame.points) {
+			point = rotation.RotateVector(point);
+		}
+		Client->PushSubjectFrameData_AnyThread(key, MoveTemp(data));
+	}
+}
+
+void FMOVINLiveLinkSource::receive_motion(const TArray<uint8>& RawData, const FInternetAddr& sender) {
+	const auto now = FPlatformTime::Seconds();
 	FMOVINDatagram Datagram;
 	if (!FMOVINDatagramParser::Parse(RawData, Datagram))
 	{

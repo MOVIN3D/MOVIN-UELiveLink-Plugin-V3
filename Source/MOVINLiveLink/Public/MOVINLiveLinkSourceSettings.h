@@ -11,7 +11,7 @@ class MOVINLIVELINK_API UMOVINLiveLinkSourceSettings : public ULiveLinkSourceSet
 	GENERATED_BODY()
 
 public:
-	/** Rotates the entire motion, including its travel path, about the stream origin in Unreal coordinates. */
-	UPROPERTY(EditAnywhere, Category = "MOVIN", meta = (DisplayName = "Global Rotation Offset", Units = "deg", ToolTip = "Unreal axes, in degrees: X (Roll), Y (Pitch), Z (Yaw). Rotates facing and the travel path about the stream origin, before the Skeletal Mesh component transform."))
+	/** Rotates motion and point clouds about the stream origin in Unreal coordinates. */
+	UPROPERTY(EditAnywhere, Category = "MOVIN", meta = (DisplayName = "Global Rotation Offset", Units = "deg", ToolTip = "Unreal axes, in degrees: X (Roll), Y (Pitch), Z (Yaw). Rotates facing, the travel path and point clouds about the stream origin, before the Skeletal Mesh component transform."))
 	FRotator global_rotation_offset = FRotator::ZeroRotator;
 };

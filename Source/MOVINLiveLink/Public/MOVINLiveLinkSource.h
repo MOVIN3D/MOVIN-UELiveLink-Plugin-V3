@@ -17,6 +17,7 @@
 
 class ILiveLinkClient;
 class FMOVINStreamValidation;
+class FMOVINPointCloud;
 
 /**
  * LiveLink source that receives motion capture data from MOVIN Studio via UDP.
@@ -62,6 +63,8 @@ private:
 
 	/** Process a fully received UDP datagram */
 	void ProcessReceivedData(const TArray<uint8>& RawData, const FInternetAddr& sender);
+	void receive_motion(const TArray<uint8>& RawData, const FInternetAddr& sender);
+	void receive_pointcloud(const TArray<uint8>& bytes, const FString& sender, double now);
 	void send_status();
 
 	/** Update or create the skeleton static data for a subject. Returns true if static data was pushed (skeleton changed). */
@@ -158,6 +161,8 @@ private:
 	FCriticalSection CriticalSection;
 	/** Snapshot for the receiver thread; never read the settings UObject from that thread. */
 	FQuat rotation_offset = FQuat::Identity;
+	TUniquePtr<FMOVINPointCloud> pointcloud;
+	bool pointcloud_ready = false;
 	TArray<FMOVINJointData> pending_bones;
 	FName pending_subject;
 

@@ -1,7 +1,7 @@
 # MOVIN LiveLink Plugin v3.3.1 for UE5
 
-Stream motion from MOVIN Studio into Unreal Engine through LiveLink, using an Actor
-or a character loaded in Studio.
+Stream motion and optional point clouds from MOVIN Studio into Unreal Engine through
+LiveLink, using an Actor or a character loaded in Studio.
 
 ## Requirements
 
@@ -65,6 +65,26 @@ For a **Character** stream, import the exact same `.fbx` used in Studio.
 To drive a different character from an Actor stream, follow the
 [Actor retargeting guide](docs/actor-retargeting.md), or the
 [MetaHuman guide](docs/metahuman-retargeting.md).
+
+## Point Clouds
+
+Enable **Pointcloud** in Studio's **Unreal LiveLink** streaming settings. Motion and
+point clouds share the destination UDP port (**11236** by default); no extra port
+or receiver setting is needed. This requires the updated Studio sender and this
+plugin's source build; older released packages do not receive point clouds.
+
+A separate **MOVINPointCloud_11236** subject appears in Live Link when a complete
+cloud arrives (the suffix follows the source's port). Its role is **MOVIN Point
+Cloud**. In a Blueprint, use **Evaluate Live Link Frame**, select that role and
+subject, then break **Frame Data** to read **points** and **frame**. The positions
+are in Unreal centimetres and include the source's **Global Rotation Offset**.
+Use the source's **Latest** mode to read the most recent cloud.
+
+Only complete frames are published; incomplete UDP frames are discarded when the
+next frame arrives. An empty frame clears the point array. The receiver accepts up
+to 1,000,000 points per frame. The cloud has its own frame sequence and does not
+increase the motion FPS reported to Studio. Rendering the points requires a
+consumer for this LiveLink data; Stage's Lidar and Niagara renderers are separate.
 
 ## Actor Skeleton and Retargeting
 

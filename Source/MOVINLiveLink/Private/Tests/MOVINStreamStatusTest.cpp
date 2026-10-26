@@ -3,6 +3,7 @@
 #include "MOVINLiveLinkSource.h"
 #include "MOVINLiveLinkSourceFactory.h"
 #include "MOVINLiveLinkSourceSettings.h"
+#include "MOVINPointCloudRole.h"
 #include "Misc/AutomationTest.h"
 #include "Features/IModularFeatures.h"
 #include "ILiveLinkClient.h"
@@ -192,6 +193,107 @@ bool FMOVINSourceLifecycleTest::RunTest(const FString& Parameters) {
         TestFalse(TEXT("Registry releases port"), FMOVINLiveLinkSource::IsPortInUse(port));
         source.Reset();
     }
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMOVINPointCloudUdpTest, "MOVIN.PointCloud.MixedUdp",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+bool FMOVINPointCloudUdpTest::RunTest(const FString& Parameters) {
+    auto* subsystem = ISocketSubsystem::Get(PLATFORM_SOCKETSUBSYSTEM);
+    auto* probe = FUdpSocketBuilder(TEXT("MOVINCloudPortProbe")).AsNonBlocking()
+        .BoundToEndpoint(FIPv4Endpoint(FIPv4Address::InternalLoopback, 0)).Build();
+    auto endpoint = subsystem->CreateInternetAddr();
+    probe->GetAddress(*endpoint);
+    const auto port = endpoint->GetPort();
+    probe->Close();
+    subsystem->DestroySocket(probe);
+
+    auto& client = IModularFeatures::Get().GetModularFeature<ILiveLinkClient>(ILiveLinkClient::ModularFeatureName);
+    auto source = MakeShared<FMOVINLiveLinkSource>(port);
+    const auto id = client.AddSource(source);
+    auto* settings = CastChecked<UMOVINLiveLinkSourceSettings>(client.GetSourceSettings(id));
+    settings->Mode = ELiveLinkSourceMode::Latest;
+    settings->global_rotation_offset = FRotator(0, 90, 0);
+    source->OnSettingsChanged(settings, FPropertyChangedEvent(nullptr));
+    auto* socket = FUdpSocketBuilder(TEXT("MOVINCloudSender")).AsNonBlocking()
+        .BoundToEndpoint(FIPv4Endpoint(FIPv4Address::InternalLoopback, 0)).Build();
+
+    auto send = [&](const TArray<uint8>& bytes) {
+        int32 sent = 0;
+        TestTrue(TEXT("Datagram sent"), socket->SendTo(bytes.GetData(), bytes.Num(), sent, *endpoint));
+        TestEqual(TEXT("Whole datagram sent"), sent, bytes.Num());
+        FPlatformProcess::Sleep(.02f);
+        client.ForceTick();
+    };
+    auto cloud = [](int32 frame, const TArray<FVector>& points) {
+        TArray<uint8> bytes;
+        auto text = [&](const FString& value) {
+            FTCHARToUTF8 utf8(*value);
+            bytes.Append(reinterpret_cast<const uint8*>(utf8.Get()), utf8.Length());
+            bytes.Add(0);
+            while (bytes.Num() % 4 != 0) { bytes.Add(0); }
+        };
+        auto integer = [&](uint32 value) {
+            bytes.Add(value >> 24); bytes.Add(value >> 16); bytes.Add(value >> 8); bytes.Add(value);
+        };
+        text(TEXT("/MOVIN/PointCloud"));
+        text(FString(TEXT(",iiiii")) + FString::ChrN(points.Num() * 3, 'f'));
+        integer(frame); integer(points.Num()); integer(0); integer(1); integer(points.Num());
+        for (const auto& point : points) {
+            for (float value : {float(point.X), float(point.Y), float(point.Z)}) {
+                uint32 bits;
+                FMemory::Memcpy(&bits, &value, sizeof(bits));
+                integer(bits);
+            }
+        }
+        return bytes;
+    };
+
+    send(motion_packet(100, TEXT("CloudMotionTest"), 1, 10));
+    send(motion_packet(101, TEXT("CloudMotionTest"), 1, 20));
+    // LiveLink clears a new subject's first frame when it applies Latest mode.
+    send(cloud(9, {}));
+    const FLiveLinkSubjectKey key(id, FName(*FString::Printf(TEXT("MOVINPointCloud_%d"), port)));
+    FString fixture;
+    if (FParse::Value(FCommandLine::Get(), TEXT("MOVINStudioCloud="), fixture)) {
+        TArray<uint8> bytes;
+        TestTrue(TEXT("Actual Studio cloud packet loads"), FFileHelper::LoadFileToArray(bytes, *fixture));
+        send(bytes);
+        FLiveLinkSubjectFrameData captured;
+        const auto received = client.EvaluateFrameFromSource_AnyThread(key, UMOVINPointCloudRole::StaticClass(), captured);
+        TestTrue(TEXT("Actual Studio packet reaches LiveLink"), received);
+        if (received) {
+            const auto& frame = *captured.FrameData.Cast<FMOVINPointCloudFrameData>();
+            TestEqual(TEXT("Actual Studio packet sequence"), frame.frame, 10);
+            TestTrue(TEXT("Actual Studio point converted and rotated"), frame.points.Num() == 1 && frame.points[0].Equals(FVector(-100, 300, 200), .001));
+        }
+    }
+    send(cloud(1000, {FVector(1, 2, 3), FVector(-4, -5, -6)}));
+    FLiveLinkSubjectFrameData evaluated;
+    const auto received = client.EvaluateFrameFromSource_AnyThread(key, UMOVINPointCloudRole::StaticClass(), evaluated);
+    TestTrue(TEXT("First cloud reaches LiveLink"), received);
+    if (received) {
+        const auto& frame = *evaluated.FrameData.Cast<FMOVINPointCloudFrameData>();
+        TestEqual(TEXT("Cloud sequence independent of motion"), frame.frame, 1000);
+        TestEqual(TEXT("Cloud point count"), frame.points.Num(), 2);
+        TestTrue(TEXT("Axis conversion, centimetres and global rotation"),
+            frame.points[0].Equals(FVector(-100, 300, 200), .001));
+    }
+    send(motion_packet(102, TEXT("CloudMotionTest"), 1, 30));
+    TestTrue(TEXT("Motion continues after cloud"), client.EvaluateFrameFromSource_AnyThread(
+        FLiveLinkSubjectKey(id, FName(TEXT("CloudMotionTest"))), ULiveLinkAnimationRole::StaticClass(), evaluated));
+    send(cloud(1001, {}));
+    TestTrue(TEXT("Empty cloud reaches LiveLink"), client.EvaluateFrameFromSource_AnyThread(key, UMOVINPointCloudRole::StaticClass(), evaluated));
+    if (const auto* frame = evaluated.FrameData.Cast<FMOVINPointCloudFrameData>()) {
+        TestEqual(TEXT("Empty cloud clears points"), frame->points.Num(), 0);
+        TestEqual(TEXT("Empty cloud advances sequence"), frame->frame, 1001);
+    }
+
+    socket->Close();
+    subsystem->DestroySocket(socket);
+    client.RemoveSource(id);
+    source->RequestSourceShutdown();
+    TestFalse(TEXT("Cloud source releases port"), FMOVINLiveLinkSource::IsPortInUse(port));
     return true;
 }
 

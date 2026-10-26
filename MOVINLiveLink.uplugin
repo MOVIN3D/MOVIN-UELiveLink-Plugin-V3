@@ -3,7 +3,7 @@
 	"Version": 5,
 	"VersionName": "3.3.1",
 	"FriendlyName": "MOVIN LiveLink",
-	"Description": "Receives real-time motion capture data from MOVIN Studio via UDP and feeds it into Unreal Engine's LiveLink system.",
+	"Description": "Receives real-time motion capture and point cloud data from MOVIN Studio via UDP and feeds it into Unreal Engine's LiveLink system.",
 	"Category": "Animation",
 	"CreatedBy": "MOVIN",
 	"CreatedByURL": "",
