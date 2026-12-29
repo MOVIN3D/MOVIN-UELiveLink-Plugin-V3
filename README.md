@@ -5,7 +5,7 @@ LiveLink, using an Actor or a character loaded in Studio.
 
 ## Requirements
 
-- **Unreal Engine 5.3–5.8**, Windows 64-bit. Download the package for your engine version.
+- **Unreal Engine 5.3–5.9**, Windows 64-bit. Download the package for your engine version.
 - Enable Unreal's **LiveLink** and **MOVINLiveLink** plugins under **Edit > Plugins**.
 - Use a C++ project when building the plugin from source or shipping a packaged game.
 

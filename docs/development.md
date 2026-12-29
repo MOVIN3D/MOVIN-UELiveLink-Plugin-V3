@@ -1,6 +1,6 @@
 # Development and packaging
 
-Supported target: Win64, UE 5.3-5.8. The runtime module uses Windows CNG for SHA-256; no extra
+Supported target: Win64, UE 5.3-5.9. The runtime module uses Windows CNG for SHA-256; no extra
 DLL needs to be installed. Build with the toolchain required by your installed engine.
 
 ## Build user packages

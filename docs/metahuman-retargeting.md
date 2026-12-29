@@ -14,7 +14,7 @@ retargeting comes out correct. Every step below is one of those three things.
 
 | | |
 |---|---|
-| Engine | Unreal Engine 5.3 - 5.8, Windows 64-bit |
+| Engine | Unreal Engine 5.3 - 5.9, Windows 64-bit |
 | Capture | MOVIN Studio v3.0.0+ streaming an **Actor** |
 | Plugin | MOVINLiveLink v3.0.0 or newer, with **LiveLink** enabled; use v3.3.0 with Studio v3.3.0+ |
 | Character | A MetaHuman already imported into the project |

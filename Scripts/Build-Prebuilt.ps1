@@ -10,7 +10,7 @@ Internal validation and automation test sources are excluded from user zips.
 #>
 [CmdletBinding()]
 param(
-    [string[]] $Versions = @('5.3', '5.4', '5.5', '5.6', '5.7', '5.8'),
+    [string[]] $Versions = @('5.3', '5.4', '5.5', '5.6', '5.7', '5.8', '5.9'),
     [string] $EngineRoot = 'C:\Program Files\Epic Games',
     [string] $WorkRoot = "D:\_mue-$([DateTime]::Now.ToString('yyyyMMdd-HHmmss'))",
     [string] $OutDir,
@@ -26,9 +26,15 @@ $WorkRoot = [IO.Path]::GetFullPath($WorkRoot)
 $OutDir = [IO.Path]::GetFullPath($OutDir)
 if ($WorkRoot.Length -gt 50) { throw 'Use a short WorkRoot to stay within Unreal build path limits.' }
 if ($env:MOVIN_STREAM_VALIDATION -eq '1') { throw 'Unset MOVIN_STREAM_VALIDATION before building a public package.' }
+# Engines installed outside EngineRoot are registered per user under Builds.
+$registered = Get-ItemProperty -Path 'HKCU:\SOFTWARE\Epic Games\Unreal Engine\Builds' -ErrorAction SilentlyContinue
+$engines = @{}
 foreach ($v in $Versions) {
-    if ($v -notmatch '^5\.[3-8]$') { throw "Unsupported engine version: $v" }
-    if (-not (Test-Path -LiteralPath (Join-Path $EngineRoot "UE_$v\Engine\Build\BatchFiles\RunUAT.bat"))) { throw "UE $v is not installed." }
+    if ($v -notmatch '^5\.[3-9]$') { throw "Unsupported engine version: $v" }
+    $candidates = @(Join-Path $EngineRoot "UE_$v")
+    if ($registered -and $registered.$v) { $candidates += $registered.$v }
+    $engines[$v] = $candidates | Where-Object { Test-Path -LiteralPath (Join-Path $_ 'Engine\Build\BatchFiles\RunUAT.bat') } | Select-Object -First 1
+    if (-not $engines[$v]) { throw "UE $v is not installed." }
 }
 $inputs = @($UPlugin) + @(Get-ChildItem (Join-Path $PluginRoot 'Source'),(Join-Path $PluginRoot 'Config'),(Join-Path $PluginRoot 'Resources') -Recurse -File | ForEach-Object FullName)
 $fingerprint = ($inputs | Sort-Object | ForEach-Object { $_.Substring($PluginRoot.Length) + ':' + (Get-FileHash -LiteralPath $_ -Algorithm SHA256).Hash }) -join "`n"
@@ -51,7 +57,7 @@ foreach ($v in $Versions) {
     }
     else {
         if (Test-Path -LiteralPath $package) { throw "Build directory already exists: $package. Choose a fresh WorkRoot." }
-        $uat = Join-Path $EngineRoot "UE_$v\Engine\Build\BatchFiles\RunUAT.bat"
+        $uat = Join-Path $engines[$v] 'Engine\Build\BatchFiles\RunUAT.bat'
         $log = Join-Path $WorkRoot "build$tag.log"
         Write-Host "Building UE $v (log: $log)"
         & $uat BuildPlugin "-Plugin=$UPlugin" "-Package=$package" -TargetPlatforms=Win64 -NoDeleteHostProject *> $log
